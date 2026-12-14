@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#00875a">
+<title>Carpetas</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono.png">
+<link rel="apple-touch-icon" href="icono.png">
+<style>
+:root{--bg:#fff;--ink:#14181f;--mut:#5b6472;--acc:#00875a;--line:#e3e6ea}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1217;--ink:#eef1f4;--mut:#9aa3ae;--acc:#00a86b;--line:#262c35}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--acc);color:#fff;padding:18px 16px;display:flex;align-items:center;justify-content:space-between}
+header h1{margin:0;font-size:22px}
+header button{background:transparent;color:#fff;font-size:22px;padding:4px 8px;min-height:0}
+main{max-width:640px;margin:0 auto;padding:16px}
+.scan{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:64px;margin-bottom:14px;font-size:19px;font-weight:700;border-radius:12px;background:var(--acc);color:#fff}
+form{display:flex;gap:8px;margin-bottom:20px}
+input[type=text],input[type=password]{flex:1;min-width:0;font-size:17px;padding:12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit}
+button{font-size:16px;padding:12px 18px;border:0;border-radius:10px;background:var(--ink);color:var(--bg);min-height:44px;cursor:pointer}
+.id{font-size:34px;font-weight:800;line-height:1.1;margin:0 0 12px;overflow-wrap:anywhere}
+dl{margin:0;border-top:1px solid var(--line)}
+dl div{padding:12px 0;border-bottom:1px solid var(--line)}
+dt{font-size:13px;color:var(--mut)}
+dd{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg{color:var(--mut)}
+.ajustes{display:none;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}
+.ajustes.on{display:block}
+.ajustes p{margin:0 0 8px;color:var(--mut);font-size:15px}
+#visor{position:fixed;inset:0;background:#000;z-index:10;display:none;flex-direction:column}
+#visor.on{display:flex}
+#visor video{flex:1;width:100%;min-height:0;object-fit:cover}
+#visor .marco{position:absolute;top:45%;left:50%;width:70vmin;height:70vmin;transform:translate(-50%,-50%);border:3px solid #fff;border-radius:18px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45);pointer-events:none}
+#visor .pie{padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;background:#000;color:#fff;text-align:center}
+#visor .pie button{background:#fff;color:#14181f;width:100%}
+</style>
+</head>
+<body>
+<header>
+  <h1>Carpetas</h1>
+  <button id="btnAjustes" type="button" aria-label="Ajustes">⚙️</button>
+</header>
+<main>
+  <div id="ajustes" class="ajustes">
+    <p>Clave de acceso (la misma que pusiste en <b>CLAVE</b> dentro de Codigo.gs). Se guarda solo en este teléfono.</p>
+    <form id="fClave">
+      <input id="clave" type="password" placeholder="Clave" autocomplete="off">
+      <button>Guardar</button>
+    </form>
+  </div>
+
+  <button id="escanear" class="scan" type="button">📷 Escanear QR</button>
+  <form id="f">
+    <input id="q" type="text" placeholder="O escribe un ID (ej. 1/2026)" autocomplete="off">
+    <button>Buscar</button>
+  </form>
+  <div id="out" class="msg"></div>
+  <p style="margin-top:28px;font-size:15px"><a href="etiquetas.html" style="color:var(--mut)">Imprimir etiquetas QR</a></p>
+</main>
+
+<div id="visor">
+  <video id="video" playsinline muted></video>
+  <div class="marco"></div>
+  <div class="pie">
+    <span id="visorMsg">Apunta al código QR</span>
+    <button id="cerrar" type="button">Cancelar</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+// ======== CONFIGURACIÓN: la URL /exec de tu implementación de Apps Script ========
+const API = 'https://script.google.com/macros/s/AKfycbwPLli9ALtDqfOBlGn6I36JjEmdCoIJ6zrg82W-cqSmksmm4zrGc_C5MBAntEav7q_T/exec';
+// ===================================================================================
+
+{
+  const out = document.getElementById('out');
+  const q = document.getElementById('q');
+  const ajustes = document.getElementById('ajustes');
+  const inClave = document.getElementById('clave');
+
+  const guardado = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  let clave = guardado('clave');
+  inClave.value = clave;
+  if (!clave) ajustes.classList.add('on');
+
+  document.getElementById('btnAjustes').addEventListener('click', () => ajustes.classList.toggle('on'));
+  document.getElementById('fClave').addEventListener('submit', e => {
+    e.preventDefault();
+    clave = inClave.value.trim();
+    guardar('clave', clave);
+    ajustes.classList.remove('on');
+    out.className = 'msg';
+    out.textContent = 'Clave guardada. Toca «Escanear QR» o escribe un ID.';
+  });
+
+  async function buscar(id) {
+    id = String(id || '').trim();
+    out.className = 'msg';
+    if (!id) { out.textContent = 'Toca «Escanear QR» o escribe el ID de una carpeta.'; return; }
+    if (!clave) { ajustes.classList.add('on'); out.textContent = 'Primero escribe la clave de acceso arriba.'; return; }
+    out.textContent = 'Buscando ' + id + '…';
+    try {
+      const url = API + '?api=1&accion=buscar&id=' + encodeURIComponent(id) + '&clave=' + encodeURIComponent(clave);
+      const resp = await fetch(url, { redirect: 'follow' });
+      const datos = await resp.json();
+      if (datos.error) {
+        if (/clave/i.test(datos.error)) ajustes.classList.add('on');
+        out.textContent = 'Error: ' + datos.error;
+        return;
+      }
+      pintar(id, datos.ficha);
+    } catch (e) {
+      out.textContent = 'No se pudo conectar con la planilla. Revisa tu conexión a internet y que la implementación de Apps Script tenga acceso «Cualquier usuario». (' + e.message + ')';
+    }
+  }
+
+  function pintar(id, r) {
+    out.replaceChildren();
+    if (!r) { out.className = 'msg'; out.textContent = 'No hay ninguna fila con el ID ' + id + '.'; return; }
+    out.className = '';
+    const col = (typeof r.col === 'number') ? r.col : 0;
+    const h = document.createElement('p');
+    h.className = 'id';
+    h.textContent = r.row[col];
+    const dl = document.createElement('dl');
+    r.headers.forEach((titulo, i) => {
+      if (i === col) return;
+      const d = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = titulo || ('Columna ' + (i + 1));
+      dd.textContent = r.row[i] || '—';
+      d.append(dt, dd);
+      dl.append(d);
+    });
+    out.append(h, dl);
+  }
+
+  // Del texto del QR saca el ID: si es un enlace (…?id=…) usa ese valor; si no, el texto tal cual.
+  function idDesdeQR(texto) {
+    texto = String(texto).trim();
+    const m = texto.match(/[?&]id=([^&#]*)/);
+    if (m) {
+      try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
+    }
+    return texto;
+  }
+
+  /* ---------- Escáner en vivo ---------- */
+  const visor = document.getElementById('visor');
+  const video = document.getElementById('video');
+  const visorMsg = document.getElementById('visorMsg');
+  const lienzo = document.createElement('canvas');
+  const ctx = lienzo.getContext('2d', { willReadFrequently: true });
+  let stream = null, activo = false, timer = null;
+  let detector = null;
+  try { if ('BarcodeDetector' in window) detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {}
+
+  async function abrirCamara() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      out.className = 'msg';
+      out.textContent = 'Este navegador no permite usar la cámara. Abre la app en Google Chrome.';
+      return;
+    }
+    visorMsg.textContent = 'Abriendo la cámara…';
+    visor.classList.add('on');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      visorMsg.textContent = 'Apunta al código QR';
+      activo = true;
+      cuadro();
+    } catch (e) {
+      cerrarCamara();
+      out.className = 'msg';
+      out.textContent = (e && e.name === 'NotAllowedError')
+        ? 'La cámara está bloqueada. En Chrome toca el candado (o ⋮ → Información del sitio) → Permisos → Cámara → Permitir, y vuelve a intentarlo.'
+        : 'No se pudo abrir la cámara: ' + (e && e.message || e);
+    }
+  }
+
+  function cerrarCamara() {
+    activo = false;
+    clearTimeout(timer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.srcObject = null;
+    visor.classList.remove('on');
+  }
+
+  async function cuadro() {
+    if (!activo) return;
+    let texto = null;
+    try {
+      if (video.readyState >= 2 && video.videoWidth) {
+        if (detector) {
+          const r = await detector.detect(video);
+          if (r && r.length) texto = r[0].rawValue;
+        }
+        if (!texto && typeof jsQR === 'function') {
+          const k = Math.min(1, 800 / Math.max(video.videoWidth, video.videoHeight));
+          const w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
+          lienzo.width = w; lienzo.height = h;
+          ctx.drawImage(video, 0, 0, w, h);
+          const res = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+          if (res && res.data) texto = res.data;
+        }
+      }
+    } catch (e) { /* se reintenta en el siguiente cuadro */ }
+    if (texto && activo) {
+      if (navigator.vibrate) navigator.vibrate(80);
+      cerrarCamara();
+      const id = idDesdeQR(texto);
+      q.value = id;
+      buscar(id);
+      return;
+    }
+    timer = setTimeout(cuadro, 120);
+  }
+
+  document.getElementById('escanear').addEventListener('click', abrirCamara);
+  document.getElementById('cerrar').addEventListener('click', cerrarCamara);
+  document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); buscar(q.value); });
+
+  // Si se abre con ?id=... (por ejemplo desde un QR), busca directo.
+  const inicial = new URLSearchParams(location.search).get('id');
+  if (inicial) { q.value = inicial; buscar(inicial); }
+  else if (clave) { out.textContent = 'Toca «Escanear QR» o escribe el ID de una carpeta.'; }
+}
+</script>
+</body>
+</html>
