@@ -73,11 +73,33 @@ const API = 'https://script.google.com/macros/s/AKfycbyznsmmzoJyHox5rihgrLduw7a-
   document.getElementById('gen').addEventListener('click', generar);
   document.getElementById('imp').addEventListener('click', () => window.print());
 
+  // Pide datos a Apps Script: primero con fetch y, si el navegador lo bloquea, como script (JSONP).
+  async function pedir(params) {
+    const qs = 'api=1&' + Object.keys(params).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
+    try {
+      const r = await fetch(API + '?' + qs);
+      return await r.json();
+    } catch (e) {
+      return await jsonp(API + '?' + qs);
+    }
+  }
+  function jsonp(url) {
+    return new Promise((ok, mal) => {
+      const cb = 'cb' + Date.now() + Math.floor(Math.random() * 1e6);
+      const s = document.createElement('script');
+      const t = setTimeout(() => { fin(); mal(new Error('Apps Script no respondió. ¿Publicaste la versión nueva de Codigo.gs?')); }, 20000);
+      function fin() { clearTimeout(t); try { delete window[cb]; } catch (e) { window[cb] = undefined; } s.remove(); }
+      window[cb] = d => { fin(); ok(d); };
+      s.onerror = () => { fin(); mal(new Error('No se pudo cargar Apps Script')); };
+      s.src = url + '&callback=' + cb;
+      document.head.append(s);
+    });
+  }
+
   async function cargar() {
     if (!clave) { estado.textContent = 'Primero abre la app (Volver a Carpetas) y guarda la clave en ⚙️. Mientras tanto puedes escribir IDs a mano.'; return; }
     try {
-      const r = await fetch(API + '?api=1&accion=ids&clave=' + encodeURIComponent(clave));
-      const d = await r.json();
+      const d = await pedir({ accion: 'ids', clave: clave });
       if (d.error) { estado.textContent = 'Error: ' + d.error; return; }
       todos = d.ids || [];
       generar();

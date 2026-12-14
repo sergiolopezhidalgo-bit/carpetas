@@ -98,6 +98,29 @@ const API = 'https://script.google.com/macros/s/AKfycbyznsmmzoJyHox5rihgrLduw7a-
     out.textContent = 'Clave guardada. Toca «Escanear QR» o escribe un ID.';
   });
 
+  // Pide datos a Apps Script: primero con fetch y, si el navegador lo bloquea, como script (JSONP).
+  async function pedir(params) {
+    const qs = 'api=1&' + Object.keys(params).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
+    try {
+      const r = await fetch(API + '?' + qs);
+      return await r.json();
+    } catch (e) {
+      return await jsonp(API + '?' + qs);
+    }
+  }
+  function jsonp(url) {
+    return new Promise((ok, mal) => {
+      const cb = 'cb' + Date.now() + Math.floor(Math.random() * 1e6);
+      const s = document.createElement('script');
+      const t = setTimeout(() => { fin(); mal(new Error('Apps Script no respondió. ¿Publicaste la versión nueva de Codigo.gs?')); }, 20000);
+      function fin() { clearTimeout(t); try { delete window[cb]; } catch (e) { window[cb] = undefined; } s.remove(); }
+      window[cb] = d => { fin(); ok(d); };
+      s.onerror = () => { fin(); mal(new Error('No se pudo cargar Apps Script')); };
+      s.src = url + '&callback=' + cb;
+      document.head.append(s);
+    });
+  }
+
   async function buscar(id) {
     id = String(id || '').trim();
     out.className = 'msg';
@@ -105,9 +128,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyznsmmzoJyHox5rihgrLduw7a-
     if (!clave) { ajustes.classList.add('on'); out.textContent = 'Primero escribe la clave de acceso arriba.'; return; }
     out.textContent = 'Buscando ' + id + '…';
     try {
-      const url = API + '?api=1&accion=buscar&id=' + encodeURIComponent(id) + '&clave=' + encodeURIComponent(clave);
-      const resp = await fetch(url, { redirect: 'follow' });
-      const datos = await resp.json();
+      const datos = await pedir({ accion: 'buscar', id: id, clave: clave });
       if (datos.error) {
         if (/clave/i.test(datos.error)) ajustes.classList.add('on');
         out.textContent = 'Error: ' + datos.error;
@@ -115,7 +136,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyznsmmzoJyHox5rihgrLduw7a-
       }
       pintar(id, datos.ficha);
     } catch (e) {
-      out.textContent = 'No se pudo conectar con la planilla. Revisa tu conexión a internet y que la implementación de Apps Script tenga acceso «Cualquier usuario». (' + e.message + ')';
+      out.textContent = 'No se pudo conectar con la planilla: ' + e.message;
     }
   }
 
