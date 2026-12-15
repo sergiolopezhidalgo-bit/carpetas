@@ -27,6 +27,14 @@ dl div{padding:12px 0;border-bottom:1px solid var(--line)}
 dt{font-size:13px;color:var(--mut)}
 dd{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg{color:var(--mut)}
+#atr{margin-top:24px}
+#atr h2{font-size:20px;margin:0 0 8px}
+#atr p{color:var(--mut);margin:8px 0}
+#atr button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;background:none;color:inherit;border-radius:0;border-top:1px solid var(--line);text-align:left;font-family:inherit}
+#atr button b{display:block;font-size:20px}
+#atr small{color:var(--mut);font-size:14px}
+#atr .d{color:#c62828;font-weight:700;white-space:nowrap}
+@media(prefers-color-scheme:dark){#atr .d{color:#ff8a80}}
 .ajustes{display:none;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}
 .ajustes.on{display:block}
 .ajustes p{margin:0 0 8px;color:var(--mut);font-size:15px}
@@ -58,6 +66,7 @@ dd{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
     <button>Buscar</button>
   </form>
   <div id="out" class="msg"></div>
+  <section id="atr"></section>
   <p style="margin-top:28px;font-size:15px"><a href="etiquetas.html" style="color:var(--mut)">Imprimir etiquetas QR</a></p>
 </main>
 
@@ -96,6 +105,8 @@ const API = 'https://script.google.com/macros/s/AKfycbyfhXwwUouQb3nVjoGakBRrkkCL
     ajustes.classList.remove('on');
     out.className = 'msg';
     out.textContent = 'Clave guardada. Toca «Escanear QR» o escribe un ID.';
+    atr.hidden = false;
+    cargarAtrasadas();
   });
 
   // Pide datos a Apps Script: primero con fetch y, si el navegador lo bloquea, como script (JSONP).
@@ -121,9 +132,99 @@ const API = 'https://script.google.com/macros/s/AKfycbyfhXwwUouQb3nVjoGakBRrkkCL
     });
   }
 
+  /* ---------- Carpetas atrasadas ---------- */
+  const atr = document.getElementById('atr');
+  let carga = 0;
+
+  function nodo(tag, texto, clase) {
+    const n = document.createElement(tag);
+    n.textContent = texto;
+    if (clase) n.className = clase;
+    return n;
+  }
+
+  // Avisos de una fila: cada columna AVISO usa los días de la columna «DIAS REST…» anterior.
+  function avisosDe(id, ficha) {
+    const res = { lista: [], error: false, etapas: 0 };
+    let dias = -1;
+    ficha.headers.forEach((titulo, i) => {
+      const h = String(titulo).trim().toLowerCase();
+      if (/^d[ií]as rest/.test(h)) { dias = i; return; }
+      if (h !== 'aviso' || dias < 0) return;
+      const etapa = res.etapas ? 'Reingreso ' + res.etapas : 'Ingreso';
+      const aviso = String(ficha.row[i] || '').trim();
+      const n = String(ficha.row[dias] || '').trim();
+      res.etapas++;
+      dias = -1;
+      if (aviso[0] === '#' || n[0] === '#') res.error = true;
+      else if (aviso.toUpperCase() === 'REVISAR ATRASADO') res.lista.push({ id: id, etapa: etapa, dias: Math.abs(parseInt(n, 10)) });
+    });
+    return res;
+  }
+
+  async function cargarAtrasadas() {
+    if (!clave) return;
+    const turno = ++carga;
+    const estado = nodo('p', 'Cargando carpetas atrasadas…');
+    atr.replaceChildren(estado);
+    try {
+      const d = await pedir({ accion: 'ids', clave: clave });
+      if (d.error) throw new Error(d.error);
+      const ids = [...new Set(d.ids || [])];
+      const lista = [], errores = [];
+      let hechos = 0, siguiente = 0, etapas = 0;
+      // Revisa las carpetas de a 5 a la vez.
+      await Promise.all(Array.from({ length: 5 }, async () => {
+        while (siguiente < ids.length && turno === carga) {
+          const id = ids[siguiente++];
+          try {
+            const r = await pedir({ accion: 'buscar', id: id, clave: clave });
+            if (r.error || !r.ficha) throw new Error(r.error || 'sin datos');
+            const a = avisosDe(id, r.ficha);
+            etapas = Math.max(etapas, a.etapas);
+            lista.push(...a.lista);
+            if (a.error) errores.push(id);
+          } catch (e) { errores.push(id); }
+          hechos++;
+          estado.textContent = 'Revisando carpetas: ' + hechos + ' de ' + ids.length + '…';
+        }
+      }));
+      if (turno !== carga) return;
+      if (ids.length && !etapas && errores.length < ids.length) throw new Error('la planilla no tiene las columnas DIAS RESTATES y AVISO');
+      lista.sort((a, b) => b.dias - a.dias);
+      pintarAtrasadas(lista, errores);
+    } catch (e) {
+      if (turno === carga) atr.replaceChildren(nodo('p', 'No se pudieron cargar las atrasadas: ' + e.message));
+    }
+  }
+
+  function pintarAtrasadas(lista, errores) {
+    atr.replaceChildren(nodo('h2', 'Carpetas atrasadas (' + lista.length + ')'));
+    if (!lista.length && !errores.length) atr.append(nodo('p', 'No hay carpetas atrasadas.'));
+    lista.forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const izq = document.createElement('span');
+      izq.append(nodo('b', c.id), nodo('small', c.etapa));
+      b.append(izq, nodo('span', c.dias + (c.dias === 1 ? ' día' : ' días') + ' de atraso', 'd'));
+      b.addEventListener('click', () => { q.value = c.id; buscar(c.id); window.scrollTo(0, 0); });
+      atr.append(b);
+    });
+    if (errores.length) atr.append(nodo('p', 'No se pudo revisar: ' + errores.join(', ') + '.'));
+  }
+
+  function botonVolver() {
+    const b = nodo('button', '← Ver atrasadas');
+    b.type = 'button';
+    b.style.marginBottom = '16px';
+    b.addEventListener('click', () => { q.value = ''; buscar(''); if (!atr.firstChild) cargarAtrasadas(); });
+    return b;
+  }
+
   async function buscar(id) {
     id = String(id || '').trim();
     out.className = 'msg';
+    atr.hidden = !!id;
     if (!id) { out.textContent = 'Toca «Escanear QR» o escribe el ID de una carpeta.'; return; }
     if (!clave) { ajustes.classList.add('on'); out.textContent = 'Primero escribe la clave de acceso arriba.'; return; }
     out.textContent = 'Buscando ' + id + '…';
@@ -142,7 +243,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyfhXwwUouQb3nVjoGakBRrkkCL
 
   function pintar(id, r) {
     out.replaceChildren();
-    if (!r) { out.className = 'msg'; out.textContent = 'No hay ninguna fila con el ID ' + id + '.'; return; }
+    if (!r) { out.className = 'msg'; out.append(botonVolver(), nodo('p', 'No hay ninguna fila con el ID ' + id + '.')); return; }
     out.className = '';
     const col = (typeof r.col === 'number') ? r.col : 0;
     const h = document.createElement('p');
@@ -159,7 +260,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyfhXwwUouQb3nVjoGakBRrkkCL
       d.append(dt, dd);
       dl.append(d);
     });
-    out.append(h, dl);
+    out.append(botonVolver(), h, dl);
   }
 
   // Del texto del QR saca el ID: si es un enlace (…?id=…) usa ese valor; si no, el texto tal cual.
@@ -255,7 +356,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyfhXwwUouQb3nVjoGakBRrkkCL
   // Si se abre con ?id=... (por ejemplo desde un QR), busca directo.
   const inicial = new URLSearchParams(location.search).get('id');
   if (inicial) { q.value = inicial; buscar(inicial); }
-  else if (clave) { out.textContent = 'Toca «Escanear QR» o escribe el ID de una carpeta.'; }
+  else if (clave) { out.textContent = 'Toca «Escanear QR» o escribe el ID de una carpeta.'; cargarAtrasadas(); }
 }
 </script>
 </body>
